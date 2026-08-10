@@ -17,12 +17,13 @@
  * turning records into rules is a separate, reviewable step (/taste-learn).
  */
 import { readFileSync } from 'node:fs';
-import { basename, extname } from 'node:path';
-import { resolveLearning } from '../src/settings.mjs';
-import { append, unprocessed } from '../src/signals.mjs';
-import { detect, track } from '../src/watch.mjs';
-
-const NUDGE_AT = 25;
+import {
+  captureDenied,
+  captureEdit,
+  capturePrompt,
+  captureSessionStart,
+  captureTurnEnd,
+} from '../src/capture.mjs';
 
 const read = () => {
   try {
@@ -34,70 +35,36 @@ const read = () => {
 
 const emit = (obj) => process.stdout.write(`${JSON.stringify(obj)}\n`);
 
-const recordRevisions = (event, root) => {
-  for (const revision of detect(root)) {
-    append({ session: event.session_id, ...revision }, root);
-  }
-};
-
-const shape = (input = {}) => {
-  const file = input.file_path ?? input.notebook_path;
-  if (!file) return null;
-  const added = (input.new_string ?? input.content ?? '').split('\n').length;
-  const removed = (input.old_string ?? '').split('\n').length;
-  return {
-    file: basename(file),
-    dir: file.replace(/\/[^/]*$/, ''),
-    ext: extname(file) || 'none',
-    lines: input.old_string ? `+${added}/-${removed}` : `+${added}`,
-  };
-};
-
 function run() {
   const event = read();
   const root = event.cwd || process.env.CLAUDE_PROJECT_DIR;
-  if (!resolveLearning(root).enabled) return;
 
   switch (event.hook_event_name) {
     case 'SessionStart':
-      recordRevisions(event, root);
+      captureSessionStart({ session: event.session_id }, root);
       return;
     case 'UserPromptSubmit': {
-      // Check before recording the prompt: whatever you changed by hand, you
-      // changed before sitting down to type this.
-      recordRevisions(event, root);
-      const prompt = (event.prompt ?? '').trim();
-      if (prompt.length < 8) return;
-      append({ kind: 'prompt', session: event.session_id, summary: prompt.slice(0, 2000) }, root);
+      capturePrompt({ session: event.session_id, prompt: event.prompt }, root);
       return;
     }
     case 'PostToolUse': {
-      const s = shape(event.tool_input);
-      if (!s) return;
-      append({ kind: 'edit', session: event.session_id, tool: event.tool_name, ...s, summary: `${s.file} ${s.lines}` }, root);
-      // Snapshot what Claude just wrote, so a later hand-edit is visible as one.
       const file = event.tool_input?.file_path ?? event.tool_input?.notebook_path;
-      if (file) track(file, root);
-      return;
-    }
-    case 'PermissionDenied': {
-      append({
-        kind: 'denied',
+      captureEdit({
         session: event.session_id,
         tool: event.tool_name,
-        summary: `${event.tool_name}: ${JSON.stringify(event.tool_input ?? {}).slice(0, 300)}`,
+        file,
+        addedText: event.tool_input?.new_string ?? event.tool_input?.content,
+        removedText: event.tool_input?.old_string,
       }, root);
       return;
     }
+    case 'PermissionDenied': {
+      captureDenied({ session: event.session_id, tool: event.tool_name, input: event.tool_input }, root);
+      return;
+    }
     case 'Stop': {
-      append({ kind: 'turn-end', session: event.session_id, summary: '' }, root);
-      const pending = unprocessed(root).length;
-      if (pending >= NUDGE_AT && pending % NUDGE_AT < 3) {
-        emit({
-          systemMessage: `taste: ${pending} unprocessed signals. Run /taste-learn to turn them into reviewable preferences.`,
-          suppressOutput: true,
-        });
-      }
+      const message = captureTurnEnd({ session: event.session_id }, root);
+      if (message) emit({ systemMessage: message, suppressOutput: true });
       return;
     }
     default:

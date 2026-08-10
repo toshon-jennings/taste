@@ -5,9 +5,9 @@ import { describe } from './diff.mjs';
 import { projectRoot } from './paths.mjs';
 
 /**
- * The loudest taste signal there is: Claude wrote something, and you rewrote it.
+ * The loudest taste signal there is: the coding agent wrote something, and you rewrote it.
  *
- * When Claude writes a file we snapshot exactly what it wrote. Later — at the
+ * When the agent writes a file we snapshot exactly what it wrote. Later — at the
  * next prompt, or the next session — we compare the snapshot against what is on
  * disk. A difference means someone changed it by hand, and the diff of that
  * change is a direct statement of preference: the rename you made, the comment
@@ -15,7 +15,7 @@ import { projectRoot } from './paths.mjs';
  *
  * Detection is lazy rather than watched: a comparison at prompt time costs one
  * hash per tracked file and needs no filesystem watcher, no daemon, and no
- * matcher patterns. Claude's own later edits re-snapshot the file, so they never
+ * matcher patterns. The agent's own later edits re-snapshot the file, so they never
  * masquerade as your corrections.
  */
 
@@ -51,7 +51,7 @@ export function isTrackable(file) {
   }
 }
 
-/** Snapshot a file right after Claude wrote it. */
+/** Snapshot a file right after the coding agent wrote it. */
 export function track(file, root = projectRoot()) {
   if (!isTrackable(file)) return false;
   let content;
@@ -79,7 +79,7 @@ function prune(root, index) {
 }
 
 /**
- * Find files that changed since Claude wrote them. Re-snapshots each one it
+ * Find files that changed since the coding agent wrote them. Re-snapshots each one it
  * reports, so a given revision is surfaced exactly once.
  */
 export function detect(root = projectRoot()) {
@@ -113,7 +113,7 @@ export function detect(root = projectRoot()) {
         path: file,
         ext: extname(file) || 'none',
         ...d,
-        summary: `${basename(file)}:${d.line} the user revised what Claude wrote (${d.lines})`,
+        summary: `${basename(file)}:${d.line} the user revised what the coding agent wrote (${d.lines})`,
       });
     }
     writeFileSync(snapPath, current);

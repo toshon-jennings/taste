@@ -1,7 +1,7 @@
 # taste
 
-Learned coding preferences for Claude Code. Captured from real signals, stored as
-markdown you can read and delete, shared over git.
+Learned coding preferences for Claude Code and OpenCode. Captured from real
+signals, stored as markdown you can read and delete, shared over git.
 
 ```bash
 taste status                      # is learning on, what's stored, what's pending
@@ -35,7 +35,7 @@ instructions with a confidence attached. That loop is what this adds.
 ## How it works
 
 ```
-hooks ──► .claude/taste-signals.jsonl ──► /taste-learn ──► .claude/taste/**/taste.md ──► SessionStart
+hooks ──► .claude/taste-signals.jsonl ──► /taste-learn ──► .claude/taste/**/taste.md ──► model context
 capture        raw evidence, local           you review          rules + confidence         inject
 ```
 
@@ -43,8 +43,8 @@ capture        raw evidence, local           you review          rules + confide
 submit, edits that land, tool calls you deny, turn boundaries. Local only, never
 pushed, silent when learning is off.
 
-It also watches for the loudest signal there is — **you rewriting what Claude
-wrote**. Each file Claude touches gets snapshotted; at your next prompt the
+It also watches for the loudest signal there is — **you rewriting what the coding
+agent wrote**. Each file the agent touches gets snapshotted; at your next prompt the
 snapshot is compared against disk, and any hand edit is recorded with its diff:
 
 ```json
@@ -55,17 +55,17 @@ snapshot is compared against disk, and any hand edit is recorded with its diff:
 
 That single record contains two preferences — no comments restating the code,
 guard clauses over nesting. Detection is lazy (a hash comparison at prompt time),
-so there is no watcher, no daemon, and no background process. Claude's own later
+so there is no watcher, no daemon, and no background process. The agent's own later
 edits re-snapshot the file, so they never masquerade as your corrections.
 
-**Distill** (`/taste-learn`) is Claude reading that log and proposing rules. This
+**Distill** (`/taste-learn`) is the coding agent reading that log and proposing rules. This
 is the deliberate part. A preferences file you never agreed to is worse than no
 preferences file, so distillation is a step you take, not something that happens
 behind you.
 
-**Inject** (`hooks/inject.mjs`) puts only rules above the confidence floor into
-context at session start, capped at a character budget. Everything else stays on
-disk until it earns its place.
+**Inject** puts only rules above the confidence floor into context, capped at a
+character budget. Claude Code injects at session start; OpenCode injects on each
+model request. Everything else stays on disk until it earns its place.
 
 **Share** is git. `taste push -g` moves a package to your global store;
 `taste push --all` commits and pushes to a repo you own. Merges are by rule id.
@@ -143,6 +143,34 @@ smaller, and it runs.
 
 ## Install
 
+### OpenCode / OpenCode Rig
+
+From a local clone, link the CLI and register the repository as both a plugin and
+a skill source:
+
+```bash
+cd /absolute/path/to/taste
+npm link
+```
+
+Merge these entries into `~/.config/opencode/opencode.jsonc`:
+
+```jsonc
+{
+  "plugin": ["/absolute/path/to/taste"],
+  "skills": {
+    "paths": ["/absolute/path/to/taste/skills"]
+  }
+}
+```
+
+Restart OpenCode after changing config. The two skills appear as `/taste` and
+`/taste-learn`; the plugin captures prompts, successful edits, denied
+permissions, and turn boundaries, and injects earned preferences. It deliberately
+continues using `.claude/taste/` so Claude Code and OpenCode share one store.
+
+### Claude Code
+
 As a Claude Code plugin — this repo is its own marketplace, so it is two steps.
 `plugin install` takes a plugin name, never a path:
 
@@ -201,7 +229,7 @@ get a new version on every commit.
 | `taste push <pkg>\|--all [-g]` | share to global (`-g`) or the git remote |
 | `taste pull <pkg>\|--all [-g]` | pull the other way (`--overwrite` to skip merging) |
 | `taste remote [<git-url>]` | get or set the sharing remote |
-| `taste signals [--tail N\|--json\|--consume\|--clear]` | inspect the raw evidence log |
+| `taste signals [--tail N\|--next N\|--json\|--consume [N]\|--clear]` | inspect or advance through raw evidence |
 | `taste context [--min 0.65]` | render exactly what gets injected |
 
 ## Settings
@@ -223,7 +251,7 @@ These are separate files rather than keys inside Claude Code's own
 Two things are written locally and never shared:
 
 - `.claude/taste-signals.jsonl` — the signal log, which contains your prompts
-- `.claude/taste-watch/` — snapshots of files Claude wrote, used to diff your
+- `.claude/taste-watch/` — snapshots of files the coding agent wrote, used to diff your
   hand edits. Capped at 50 files and 256 KB each. Files that look sensitive
   (`.env`, `*.pem`, `*.key`, `id_rsa`, `credentials`, `secrets.*`) are never
   snapshotted, and there is a test asserting that.
@@ -241,11 +269,12 @@ which run `git` against a remote you configured.
 node test/run.mjs
 ```
 
-25 tests, no dependencies, covering the scoring rule (monotonicity, decay, the
+28 tests, no dependencies, covering the scoring rule (monotonicity, decay, the
 equivalence of running totals and event replay, the floor boundaries), the store
 (round-trip, dedupe, merge idempotence), and revision detection (exact diffs,
-report-once, no false positive from Claude's own edits, secrets never
-snapshotted, bounded tracking with no orphaned files).
+report-once, no false positive from the agent's own edits, secrets never
+snapshotted, bounded tracking with no orphaned files), plus the OpenCode adapter
+and bounded signal-batch consumption.
 
 ## License
 

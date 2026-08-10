@@ -1,8 +1,11 @@
 {
   "name": "claude-taste",
-  "version": "0.2.2",
-  "description": "Learned coding preferences for Claude Code — captured from real signals, stored as markdown, shared over git.",
+  "version": "0.3.0",
+  "description": "Learned coding preferences for Claude Code and OpenCode — captured from real signals, stored as markdown, shared over git.",
   "type": "module",
+  "exports": {
+    "./server": "./opencode/server.mjs"
+  },
   "bin": {
     "taste": "./bin/taste.mjs"
   },
@@ -13,6 +16,7 @@
     "bin",
     "src",
     "hooks",
+    "opencode",
     "skills",
     ".claude-plugin"
   ],

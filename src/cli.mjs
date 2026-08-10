@@ -32,12 +32,12 @@ function parseArgs(argv) {
   }
   return { flags, positional };
 }
-const VALUE_FLAGS = new Set(['note', 'source', 'weight', 'max', 'min', 'tail']);
+const VALUE_FLAGS = new Set(['note', 'source', 'weight', 'max', 'min', 'tail', 'next', 'consume']);
 
 /**
  * How much one observation counts, by where it came from. A rule you stated
  * outright is stronger evidence than one inferred from a single edit; you
- * silently rewriting what Claude wrote sits in between — it is unambiguous, but
+ * silently rewriting what the coding agent wrote sits in between — it is unambiguous, but
  * the reason has to be guessed.
  */
 const SOURCE_WEIGHT = { stated: 3, revision: 2, denied: 2 };
@@ -66,7 +66,7 @@ function cmdStatus() {
   out(`  project      ${pkgs.length} package${pkgs.length === 1 ? '' : 's'}, ${n} learning${n === 1 ? '' : 's'}  ${tasteDir('project', root).replace(root, '.')}`);
   out(`  global       ${globals.length} package${globals.length === 1 ? '' : 's'}`);
   const watched = watch.tracked(root);
-  out(`  watching     ${watched} file${watched === 1 ? '' : 's'} Claude wrote, for revisions you make`);
+  out(`  watching     ${watched} file${watched === 1 ? '' : 's'} the coding agent wrote, for revisions you make`);
   out(`  signals      ${signals.unprocessed(root).length} unprocessed of ${signals.readAll(root).length}`);
   const remote = getConfig(root).remote;
   out(`  remote       ${remote ?? 'not set  (taste remote <git-url>)'}`);
@@ -331,11 +331,13 @@ function cmdSignals(flags) {
   const all = signals.readAll(root);
   if (flags.consume) {
     const from = signals.cursor(root);
-    signals.setCursor(all.length, root);
-    return out(`marked ${all.length - from} signals as distilled (cursor ${from} → ${all.length})`);
+    const requested = flags.consume === true ? all.length - from : Number(flags.consume);
+    const count = Number.isFinite(requested) ? Math.max(0, Math.min(requested, all.length - from)) : 0;
+    signals.setCursor(from + count, root);
+    return out(`marked ${count} signals as distilled (cursor ${from} → ${from + count})`);
   }
-  const n = flags.tail ? Number(flags.tail) : 20;
-  const recent = all.slice(-n);
+  const n = Number(flags.next ?? flags.tail ?? 20);
+  const recent = flags.next ? all.slice(signals.cursor(root), signals.cursor(root) + n) : all.slice(-n);
   // --json gives distillation the full record, including revision diffs; the
   // default view is a one-line-per-signal skim for humans.
   if (flags.json) {
@@ -349,15 +351,15 @@ function cmdSignals(flags) {
 }
 
 /**
- * The block injected at session start. Only rules that have actually earned
- * confidence get spent on context; everything else stays on disk.
+ * The block injected into model context. Only rules that have actually earned
+ * confidence get spent on tokens; everything else stays on disk.
  */
-export function contextBlock({ min = INJECT_FLOOR, max = 4000 } = {}) {
-  if (!resolveLearning(root).enabled) return '';
+export function contextBlock({ min = INJECT_FLOOR, max = 4000, root: contextRoot = root } = {}) {
+  if (!resolveLearning(contextRoot).enabled) return '';
   const rows = [];
   for (const scope of ['global', 'project']) {
-    for (const p of packages(scope, root)) {
-      for (const e of read(scope, p, root).entries) {
+    for (const p of packages(scope, contextRoot)) {
+      for (const e of read(scope, p, contextRoot).entries) {
         const c = confidence(e);
         if (c >= min) rows.push({ c, pkg: p, rule: e.rule, note: e.note, scope });
       }
@@ -398,7 +400,7 @@ function cmdInit() {
   out('next: keep working. Run /taste-learn when you want signals distilled into rules.');
 }
 
-const HELP = `taste — learned coding preferences for Claude Code
+const HELP = `taste — learned coding preferences for coding agents
 
   taste status                     is learning on, what is stored, what is pending
   taste init                       create the store, keep the signal log out of git
@@ -416,7 +418,9 @@ const HELP = `taste — learned coding preferences for Claude Code
   taste remote [<git-url>]         get or set the git remote used for sharing
 
   taste signals [--tail N]         the raw evidence log  [--json for full records incl. diffs]
-                                   [--consume to advance the cursor, --clear to wipe it and the snapshots]
+             [--next N]            read the next unprocessed batch
+             [--consume [N]]       advance the cursor by N (all remaining when omitted)
+             [--clear]             wipe the log and snapshots
   taste context [--min 0.65]       render the block injected at session start
 
 Stores: .claude/taste/ (project) · ~/.claude/taste/ (global) · a git repo you own (remote)`;

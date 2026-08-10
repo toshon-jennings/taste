@@ -1,22 +1,21 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import TastePlugin from '../opencode/server.mjs';
+import { contextBlock } from '../src/cli.mjs';
 import { HALF_LIFE_DAYS, INJECT_FLOOR, confidence, decay, observe } from '../src/confidence.mjs';
 import { changedRegion } from '../src/diff.mjs';
 import { projectRoot } from '../src/paths.mjs';
+import { append, cursor, readAll, setCursor, unprocessed } from '../src/signals.mjs';
 import { detect, isTrackable, orphans, track, tracked } from '../src/watch.mjs';
-import { merge, parse, serialize, slug, upsert } from '../src/store.mjs';
+import { merge, parse, serialize, slug, upsert, write } from '../src/store.mjs';
 
 let passed = 0;
+const tests = [];
 const test = (name, fn) => {
-  try {
-    fn();
-    passed++;
-  } catch (e) {
-    console.error(`FAIL  ${name}\n      ${e.message}`);
-    process.exitCode = 1;
-  }
+  tests.push({ name, fn });
 };
 
 const DAY = 86_400_000;
@@ -220,6 +219,16 @@ const sandbox = (fn) => {
   }
 };
 
+const asyncSandbox = async (fn) => {
+  const dir = mkdtempSync(join(tmpdir(), 'taste-a-'));
+  mkdirSync(join(dir, '.claude'), { recursive: true });
+  try {
+    await fn(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 test('a hand edit after Claude writes is detected once, with the diff', () => {
   sandbox((dir) => {
     const file = join(dir, 'parser.ts');
@@ -291,5 +300,130 @@ test('tracking stays bounded and leaves no orphan snapshots', () => {
     assert.equal(orphans(dir), 0, 'evicted entries must not leave snapshot files behind');
   });
 });
+
+// --------------------------------------------------------------- OpenCode
+
+test('OpenCode adapter captures signals, injects taste, and nudges without host-specific storage', () =>
+  asyncSandbox(async (dir) => {
+    const toasts = [];
+    const hooks = await TastePlugin({
+      client: { tui: { showToast: async (input) => toasts.push(input) } },
+      directory: dir,
+      worktree: dir,
+    });
+    const file = join(dir, 'parser.ts');
+
+    await hooks['chat.message'](
+      { sessionID: 'ses_open' },
+      { parts: [{ type: 'text', text: 'Always prefer guard clauses', synthetic: false }] },
+    );
+
+    writeFileSync(file, 'if (!input) return [];\n');
+    await hooks['tool.execute.after'](
+      { tool: 'write', sessionID: 'ses_open', args: { filePath: file, content: 'if (!input) return [];\n' } },
+      { metadata: {} },
+    );
+    writeFileSync(file, 'if (!value) return [];\n');
+    await hooks['chat.message'](
+      { sessionID: 'ses_open' },
+      { parts: [{ type: 'text', text: 'Continue with the parser', synthetic: false }] },
+    );
+
+    const second = join(dir, 'lexer.ts');
+    writeFileSync(second, 'export const lex = () => [];\n');
+    await hooks['tool.execute.after'](
+      { tool: 'apply_patch', sessionID: 'ses_open', args: { patchText: 'patch' } },
+      {
+        metadata: {
+          files: [{ filePath: second, additions: 1, deletions: 0 }],
+        },
+      },
+    );
+
+    await hooks.event({
+      event: {
+        type: 'permission.asked',
+        properties: {
+          id: 'per_open',
+          sessionID: 'ses_open',
+          permission: 'bash',
+          patterns: ['git push'],
+          metadata: {},
+        },
+      },
+    });
+    await hooks.event({
+      event: {
+        type: 'permission.replied',
+        properties: { requestID: 'per_open', sessionID: 'ses_open', reply: 'reject' },
+      },
+    });
+
+    const data = { package: 'typescript', entries: [] };
+    upsert(data, 'Prefer guard clauses', 'confirm', { source: 'stated', weight: 3 });
+    write('project', 'typescript', data, dir);
+    const system = [];
+    await hooks['experimental.chat.system.transform']({}, { system });
+
+    while (unprocessed(dir).length < 24) append({ kind: 'edit', session: 'ses_open', summary: 'fixture' }, dir);
+    await hooks.event({ event: { type: 'session.idle', properties: { sessionID: 'ses_open' } } });
+
+    const signals = readAll(dir);
+    assert.ok(signals.some((signal) => signal.kind === 'prompt'));
+    assert.ok(signals.some((signal) => signal.kind === 'revision' && signal.file === 'parser.ts'));
+    assert.ok(signals.some((signal) => signal.kind === 'edit' && signal.file === 'lexer.ts'));
+    assert.ok(signals.some((signal) => signal.kind === 'denied' && signal.tool === 'bash'));
+    assert.equal(signals.at(-1).kind, 'turn-end');
+    assert.ok(system.some((entry) => entry.includes('Prefer guard clauses')));
+    assert.ok(contextBlock({ root: dir }).includes('Prefer guard clauses'));
+    assert.equal(toasts.length, 1);
+    assert.match(toasts[0].message, /25 unprocessed signals/);
+  }));
+
+test('signal batches read and consume only the next unprocessed records', () =>
+  asyncSandbox(async (dir) => {
+    for (let i = 0; i < 5; i++) append({ kind: 'prompt', session: 'ses_batch', summary: `signal ${i}` }, dir);
+    setCursor(1, dir);
+
+    const next = execFileSync(process.execPath, [resolve('bin/taste.mjs'), 'signals', '--next', '2', '--json'], {
+      cwd: dir,
+      encoding: 'utf8',
+    })
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    assert.deepEqual(next.map((signal) => signal.summary), ['signal 1', 'signal 2']);
+
+    execFileSync(process.execPath, [resolve('bin/taste.mjs'), 'signals', '--consume', '2'], { cwd: dir });
+    assert.equal(cursor(dir), 3);
+    assert.equal(unprocessed(dir).length, 2);
+  }));
+
+test('Claude hook still delegates prompt capture to the shared adapter', () =>
+  asyncSandbox(async (dir) => {
+    execFileSync(process.execPath, [resolve('hooks/capture.mjs')], {
+      cwd: dir,
+      input: JSON.stringify({
+        hook_event_name: 'UserPromptSubmit',
+        cwd: dir,
+        session_id: 'ses_claude',
+        prompt: 'Always prefer early returns',
+      }),
+    });
+    const signals = readAll(dir);
+    assert.equal(signals.length, 1);
+    assert.equal(signals[0].kind, 'prompt');
+    assert.equal(signals[0].session, 'ses_claude');
+  }));
+
+for (const { name, fn } of tests) {
+  try {
+    await fn();
+    passed++;
+  } catch (e) {
+    console.error(`FAIL  ${name}\n      ${e.message}`);
+    process.exitCode = 1;
+  }
+}
 
 console.log(`${passed} passed${process.exitCode ? ', with failures' : ''}`);

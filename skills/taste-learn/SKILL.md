@@ -12,26 +12,28 @@ invisibly, because a preference file they never agreed to is worse than none.
 ## 1. Read the evidence
 
 ```bash
-taste signals --tail 200          # skim
-taste signals --tail 200 --json   # full records, including revision diffs
+taste status                      # note the unprocessed count
+taste signals --next 200          # skim the next unprocessed batch
+taste signals --next 200 --json   # full records, including revision diffs
 ```
 
-Everything before the cursor has already been distilled. Focus on what is after it
-(`taste status` reports the count).
+Everything before the cursor has already been distilled. Process at most 200
+signals at a time so the evidence fits in context. If more remain, repeat this
+workflow for the next batch rather than skipping ahead.
 
 Signal kinds, weakest to strongest:
 
 | kind | what it is | how much to trust it |
 | --- | --- | --- |
-| `edit` | a file Claude wrote | weak — shows structure, not preference |
+| `edit` | a file the coding agent wrote | weak — shows structure, not preference |
 | `turn-end` | a turn boundary | context only |
 | `denied` | a tool call the user refused | strong, but you must infer the reason |
-| `revision` | **the user rewrote what Claude wrote** | strongest available |
+| `revision` | **the user rewrote what the coding agent wrote** | strongest available |
 | `prompt` | the user's own words | strongest when it states a standing rule |
 
 ## 1a. Revisions deserve most of your attention
 
-A `revision` is Claude getting something wrong and the user silently fixing it.
+A `revision` is the coding agent getting something wrong and the user silently fixing it.
 Use `--json` to see `removed` and `added` — the actual lines. Read them as a pair
 and ask what the change *means*:
 
@@ -101,12 +103,14 @@ After writing, mark the signals you read as distilled so the next round starts
 where this one stopped:
 
 ```bash
-taste signals --consume && taste status
+taste signals --consume 200 && taste status
 ```
 
 Then tell the user, briefly: what you added, what you skipped and why, and which
 rules are close to the 0.65 injection floor. Offer `taste show <package>` for
-detail rather than printing everything.
+detail rather than printing everything. Consumption clamps to the available
+count. If signals remain, continue with the next batch while context allows or
+report the remaining count for a follow-up run.
 
 ## Rules about rules
 
