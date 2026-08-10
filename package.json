@@ -2,12 +2,34 @@
   "name": "claude-taste",
   "version": "0.3.0",
   "description": "Learned coding preferences for Claude Code and OpenCode — captured from real signals, stored as markdown, shared over git.",
+  "keywords": [
+    "taste",
+    "preferences",
+    "claude-code",
+    "opencode",
+    "claude",
+    "coding-agent",
+    "conventions",
+    "learning",
+    "memory"
+  ],
+  "author": "Toshon Jennings",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/toshon-jennings/taste.git"
+  },
+  "homepage": "https://github.com/toshon-jennings/taste#readme",
+  "bugs": {
+    "url": "https://github.com/toshon-jennings/taste/issues"
+  },
   "type": "module",
   "exports": {
     "./server": "./opencode/server.mjs"
   },
   "bin": {
-    "taste": "./bin/taste.mjs"
+    "taste": "./bin/taste.mjs",
+    "claude-taste": "./bin/taste.mjs"
   },
   "engines": {
     "node": ">=18"
@@ -21,7 +43,7 @@
     ".claude-plugin"
   ],
   "scripts": {
-    "test": "node test/run.mjs"
-  },
-  "license": "MIT"
+    "test": "node test/run.mjs",
+    "prepublishOnly": "node test/run.mjs"
+  }
 }

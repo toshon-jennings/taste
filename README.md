@@ -143,6 +143,25 @@ smaller, and it runs.
 
 ## Install
 
+### CLI via npx (no setup)
+
+`claude-taste` is on npm, so the CLI works without installing anything:
+
+```bash
+npx claude-taste status
+```
+
+For repeated use, install it globally and you get the bare `taste` command:
+
+```bash
+npm install -g claude-taste
+taste status
+```
+
+`npx` or a global install gives you the CLI only — nothing is captured
+automatically. `add`, `show`, `push`, and `pull` all work; `init` sets up a
+store. For automatic capture, use the plugin installs below.
+
 ### OpenCode / OpenCode Rig
 
 From a local clone, link the CLI and register the repository as both a plugin and
@@ -199,8 +218,13 @@ Or skip the plugin and use the CLI alone — you lose the hooks, so nothing is
 captured automatically, but `add`, `show`, `push`, and `pull` all work:
 
 ```bash
-npm link && taste status
+npm install -g claude-taste && taste status
 ```
+
+### From a local clone
+
+`npm link` in the repo puts `taste` on your `PATH` and is handy for working on
+the plugin itself:
 
 ### Working on this repo
 
